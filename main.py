@@ -85,6 +85,7 @@ class MusicPlayerPro:
         # 内部歌詞データ
         self.lyrics = []              # list of (time, text)
         self.current_lyric_index = -1
+        self.last_pos = 0             # シーク検出用
 
         btn_frame = tk.Frame(root, bg="#f0f0f0")
         btn_frame.pack(pady=10)
@@ -177,6 +178,7 @@ class MusicPlayerPro:
             # LRC ファイルを読み込む
             self.lyrics = []
             self.current_lyric_index = -1
+            self.last_pos = 0
             self.lyrics_label.config(text="歌詞なし")
             lrc_path = os.path.splitext(file_path)[0] + '.lrc'
             
@@ -238,6 +240,7 @@ class MusicPlayerPro:
         # 明示的に再生状態フラグをクリアして誤検出を防ぐ
         self.was_playing = False
         self.auto_next_triggered = False
+        self.last_pos = 0
 
     def set_volume(self, val):
         self.playback.set_volume(float(val) / 100)
@@ -311,16 +314,27 @@ class MusicPlayerPro:
 
                 # 歌詞の同期更新
                 if self.lyrics:
-                    # 次の行に進むべきか判定
-                    if self.current_lyric_index + 1 < len(self.lyrics) and pos >= self.lyrics[self.current_lyric_index + 1][0]:
-                        self.current_lyric_index += 1
+                    # シーク検出：再生位置が大きく変わった場合、正しいインデックスを検索
+                    if abs(pos - self.last_pos) > 0.5:  # 0.5秒以上の差 = シーク（前後を判定）
+                        # 現在位置に対応するインデックスを見つける
+                        found_index = -1
+                        for i, (lyric_time, _) in enumerate(self.lyrics):
+                            if lyric_time <= pos:
+                                found_index = i
+                            else:
+                                break
+                        self.current_lyric_index = found_index
+                    else:
+                        # 次の行に進むべきか判定
+                        if self.current_lyric_index + 1 < len(self.lyrics) and pos >= self.lyrics[self.current_lyric_index + 1][0]:
+                            self.current_lyric_index += 1
+                    
                     if 0 <= self.current_lyric_index < len(self.lyrics):
                         self.lyrics_label.config(text=self.lyrics[self.current_lyric_index][1])
                     else:
                         self.lyrics_label.config(text="")
-                    # 再生位置が前に戻ったらインデックスをリセット
-                    if pos < (self.lyrics[self.current_lyric_index][0] if 0 <= self.current_lyric_index < len(self.lyrics) else -1):
-                        self.current_lyric_index = -1
+                
+                self.last_pos = pos
 
                 # 位置ベースでの即時自動遷移（再生終了を確実に検出するため）
                 if (pos >= (dur - 0.5)) and (not self.repeat_enabled.get()) and (not self.manual_stop) and (not self.auto_next_triggered):
