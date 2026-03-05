@@ -3,6 +3,13 @@ from tkinter import filedialog, ttk
 from just_playback import Playback
 import time
 import os
+import re
+
+# optional metadata support
+try:
+    from mutagen import File as MutagenFile
+except ImportError:
+    MutagenFile = None
 
 class MusicPlayerPro:
     def __init__(self, root):
@@ -25,6 +32,24 @@ class MusicPlayerPro:
         self.label = tk.Label(root, text="プレイリストを管理してください", wraplength=450, 
                               bg="#f0f0f0", font=("MS Gothic", 10), pady=10)
         self.label.pack()
+        
+        # 歌・作曲・作詞表示
+        self.singer_label = tk.Label(root, text="歌: -", bg="#f0f0f0", font=("MS Gothic", 9))
+        self.singer_label.pack()
+        
+        self.composer_label = tk.Label(root, text="作曲: -", bg="#f0f0f0", font=("MS Gothic", 9))
+        self.composer_label.pack()
+        
+        self.lyricist_label = tk.Label(root, text="作詞: -", bg="#f0f0f0", font=("MS Gothic", 9))
+        self.lyricist_label.pack()
+
+        # 説明: LRCファイルの扱い
+        self.info_label = tk.Label(root, text="※同じフォルダに同名の.lrcを置くと歌詞が表示されます", bg="#f0f0f0", font=("MS Gothic", 8), fg="#444444")
+        self.info_label.pack()
+
+        # 歌詞表示
+        self.lyrics_label = tk.Label(root, text="歌詞なし", wraplength=450, bg="#f0f0f0", font=("MS Gothic", 12), pady=10)
+        self.lyrics_label.pack()
         
         # 再生状態インジケーター
         self.status_label = tk.Label(root, text="⏹ 停止中", bg="#f0f0f0", font=("MS Gothic", 9), fg="#666666")
@@ -56,6 +81,10 @@ class MusicPlayerPro:
 
         self.time_label = tk.Label(root, text="00:00 / 00:00", bg="#f0f0f0", font=("Consolas", 10))
         self.time_label.pack()
+
+        # 内部歌詞データ
+        self.lyrics = []              # list of (time, text)
+        self.current_lyric_index = -1
 
         btn_frame = tk.Frame(root, bg="#f0f0f0")
         btn_frame.pack(pady=10)
@@ -144,6 +173,30 @@ class MusicPlayerPro:
             for i in range(self.listbox.size()):
                 self.listbox.itemconfig(i, {'bg': 'white' if i != self.current_index else '#e0c0ff'})
             self.label.config(text=f"再生中: {os.path.basename(file_path)}")
+
+            # LRC ファイルを読み込む
+            self.lyrics = []
+            self.current_lyric_index = -1
+            self.lyrics_label.config(text="歌詞なし")
+            lrc_path = os.path.splitext(file_path)[0] + '.lrc'
+            
+            # メタデータの初期化
+            self.singer_label.config(text="歌: -")
+            self.composer_label.config(text="作曲: -")
+            self.lyricist_label.config(text="作詞: -")
+            
+            if os.path.exists(lrc_path):
+                # メタデータを抽出
+                metadata = self.extract_lrc_metadata(lrc_path)
+                self.singer_label.config(text=f"歌: {metadata['singer']}")
+                self.composer_label.config(text=f"作曲: {metadata['composer']}")
+                self.lyricist_label.config(text=f"作詞: {metadata['lyricist']}")
+                
+                # 歌詞を読み込む
+                self.lyrics = self.parse_lrc(lrc_path)
+                # 表示をクリアして最初の行を次のupdate_uiで描画させる
+                self.lyrics_label.config(text="")
+
             # 読み込み待機を短く確実に
             for _ in range(20):
                 if self.playback.duration: break
@@ -193,6 +246,53 @@ class MusicPlayerPro:
         if not seconds or seconds < 0: return "00:00"
         return f"{int(seconds // 60):02d}:{int(seconds % 60):02d}"
 
+    def parse_lrc(self, lrc_path):
+        """LRC ファイルを読み込み、(秒, 歌詞) のタプルリストを返す"""
+        result = []
+        try:
+            with open(lrc_path, encoding='utf-8') as f:
+                for line in f:
+                    line = line.strip()
+                    if not line: continue
+                    times = re.findall(r'\[(\d+):(\d+)(?:\.(\d+))?\]', line)
+                    text = re.sub(r'\[.*?\]', '', line).strip()
+                    for m in times:
+                        minutes = int(m[0]); seconds = int(m[1]); cent = int(m[2]) if m[2] else 0
+                        t = minutes * 60 + seconds + cent / 100
+                        result.append((t, text))
+            result.sort(key=lambda x: x[0])
+        except Exception:
+            pass
+        return result
+
+    def extract_lrc_metadata(self, lrc_path):
+        """LRC ファイルからメタデータ（歌、作曲、作詞）を抽出"""
+        metadata = {'singer': '-', 'composer': '-', 'lyricist': '-'}
+        try:
+            with open(lrc_path, encoding='utf-8') as f:
+                for line in f:
+                    line = line.strip()
+                    if not line: continue
+                    # [歌:...], [作曲:...], [作詞:...] の形式を抽出
+                    singer_match = re.search(r'\[歌:(.+?)\]', line)
+                    if singer_match:
+                        metadata['singer'] = singer_match.group(1).strip()
+                    
+                    composer_match = re.search(r'\[作曲:(.+?)\]', line)
+                    if composer_match:
+                        metadata['composer'] = composer_match.group(1).strip()
+                    
+                    lyricist_match = re.search(r'\[作詞:(.+?)\]', line)
+                    if lyricist_match:
+                        metadata['lyricist'] = lyricist_match.group(1).strip()
+        except Exception:
+            pass
+        return metadata
+
+    def get_artist(self, file_path):
+        """廃止予定：使用されていません"""
+        pass
+
     def update_ui(self):
         """ここが最重要：リピートと自動遷移のロジックを分離"""
         try:
@@ -208,6 +308,19 @@ class MusicPlayerPro:
                 self.progress['maximum'] = dur
                 self.progress['value'] = pos
                 self.time_label.config(text=f"{self.format_time(pos)} / {self.format_time(dur)}")
+
+                # 歌詞の同期更新
+                if self.lyrics:
+                    # 次の行に進むべきか判定
+                    if self.current_lyric_index + 1 < len(self.lyrics) and pos >= self.lyrics[self.current_lyric_index + 1][0]:
+                        self.current_lyric_index += 1
+                    if 0 <= self.current_lyric_index < len(self.lyrics):
+                        self.lyrics_label.config(text=self.lyrics[self.current_lyric_index][1])
+                    else:
+                        self.lyrics_label.config(text="")
+                    # 再生位置が前に戻ったらインデックスをリセット
+                    if pos < (self.lyrics[self.current_lyric_index][0] if 0 <= self.current_lyric_index < len(self.lyrics) else -1):
+                        self.current_lyric_index = -1
 
                 # 位置ベースでの即時自動遷移（再生終了を確実に検出するため）
                 if (pos >= (dur - 0.5)) and (not self.repeat_enabled.get()) and (not self.manual_stop) and (not self.auto_next_triggered):
